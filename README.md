@@ -1,21 +1,10 @@
 # SatNOGS Monitor CB
 
-A terminal dashboard for operating our local SatNOGS ground station, **M0KSF (2433)**. Fork from [wose/satnogs-monitor](https://github.com/wose/satnogs-monitor) to use one screen and confirm whether the station is checking in, what it is scheduled to receive, what is happening during the pass, and which results reach SatNOGS Network. For this local station, an optional read-only SSH relay adds client diagnostics, rotator measurements when available, and the live RF waterfall stream.
+A terminal dashboard for operating our local SatNOGS ground station. Fork from the stellar [wose/satnogs-monitor](https://github.com/wose/satnogs-monitor) work to use one screen and confirm whether the station is checking in, what it is scheduled to receive, what is happening during the pass, and which results reach SatNOGS Network. For this local station, an optional read-only SSH relay adds client diagnostics, rotator measurements when available, and the live RF waterfall stream.
 
-## Screenshots
+## Main Screenshot with New Options
 
-<!-- Add screenshots as PNGs under docs/screenshots/, then uncomment or add these images.
-
-### Station dashboard and scheduled satellite footprints
-![Station dashboard showing scheduled satellites, the job queue and pass status](docs/screenshots/station-dashboard.png)
-
-### Live spectrum and pointing
-![Live spectrum with expected signal marker, peak-to-noise-floor measurements and pointing](docs/screenshots/live-spectrum.png)
-
-### Waterfall and recent observations
-![Waterfall view and observation results](docs/screenshots/waterfall-and-results.png)
-
--->
+<img width="2032" height="1149" alt="Screenshot 2026-12-04 at 15 01 40" src="https://github.com/user-attachments/assets/9f6e229d-880d-49a8-9bbe-7714a14fba48" />
 
 ## What's changed
 
@@ -28,7 +17,7 @@ A terminal dashboard for operating our local SatNOGS ground station, **M0KSF (24
 
 ## Quick start
 
-Requires Docker, the pinned submodule checked out, and a terminal at least **115 columns × 32 rows**. The example build targets Apple Silicon. The public view uses no station SSH connection.
+Requires Docker, the pinned submodule checked out, and a terminal at least **115 columns × 32 rows**. The example build targets for Apple Silicon.
 
 ```sh
 git clone --recurse-submodules https://github.com/cpbridges/satnogs-monitor-cb.git
@@ -72,7 +61,7 @@ python3 -u tools/station-relay.py "$station_ssh" \
 
 Leave the relay running and open a second terminal with `docker attach satnogs-monitor-2433`. Detach with **Ctrl-P**, then **Ctrl-Q** to leave it running. The relay takes a station-specific lock in its local state directory. Use a separate state directory for each independent setup. The relay updates the local diagnostics snapshot and writes incoming waterfall bytes inside the container so the monitor sees file events on Docker Desktop. It does not write to the station. A diagnostics snapshot older than 90 seconds is marked stale.
 
-## Controls and configuration
+## New Controls and configuration
 
 | Key | Action |
 | --- | --- |
@@ -117,9 +106,9 @@ Press **Ctrl-L** after attaching to capture a full redraw. Detach with **Ctrl-P*
 
 ## Upstream and license
 
-This fork builds on [SatNOGS Monitor](https://github.com/wose/satnogs-monitor), including its SatNOGS Network API compatibility fixes. See the upstream project for its terminal UI and orbital prediction foundations, and the [SatNOGS Monitor wiki](https://wiki.satnogs.org/SatNOGS_Monitor) for background. Distributed under the upstream [GPL-3.0 license](LICENSE).
+This fork builds on [SatNOGS Monitor](https://github.com/wose/satnogs-monitor), including a SatNOGS Network API back compatibility fix. See the upstream project for its terminal UI and orbital prediction foundations, and the [SatNOGS Monitor wiki](https://wiki.satnogs.org/SatNOGS_Monitor) for background. Distributed under the upstream [GPL-3.0 license](LICENSE).
 
-## Before committing
+## Before committing, do something sensible ye?
 
 Install [Gitleaks](https://github.com/gitleaks/gitleaks) and ensure Python 3 is
 available. Enable the repository's local checks after cloning:
@@ -129,7 +118,4 @@ git config --local core.hooksPath .githooks
 .githooks/pre-commit
 ```
 
-The hook checks the staged files for private-key markers, local station files,
-recordings, and files larger than 5 MiB, then scans staged changes with Gitleaks.
-Keep actual SSH details, station configuration, and captured pass data outside
-the public commit. Review screenshots before staging them.
+The hook checks the staged files for private-key markers, local station files, recordings, and files larger than 5 MiB, then scans staged changes with Gitleaks. Keep actual SSH details, station configuration, and captured pass data outside the public commit. Review screenshots too.
