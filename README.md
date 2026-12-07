@@ -1,8 +1,6 @@
 # SatNOGS Monitor CB
 
-A terminal dashboard for operating my local SatNOGS ground station, **M0KSF (2433)**. I forked [wose/satnogs-monitor](https://github.com/wose/satnogs-monitor) so I could use one screen on my Mac to see whether the station is checking in, what it is scheduled to receive, what is happening during the pass, and which results reach SatNOGS Network.
-
-The monitor can run against the public Network API alone. For my local station, an optional read-only SSH relay adds client diagnostics, rotator measurements when available, and the live RF waterfall stream.
+A terminal dashboard for operating our local SatNOGS ground station, **M0KSF (2433)**. Fork from [wose/satnogs-monitor](https://github.com/wose/satnogs-monitor) to use one screen and confirm whether the station is checking in, what it is scheduled to receive, what is happening during the pass, and which results reach SatNOGS Network. For this local station, an optional read-only SSH relay adds client diagnostics, rotator measurements when available, and the live RF waterfall stream.
 
 ## Screenshots
 
