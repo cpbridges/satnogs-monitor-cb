@@ -11,12 +11,14 @@ impl RestPath<()> for JobList {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 pub struct Job {
     pub id: u64,
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
     pub ground_station: u64,
+    #[serde(default)]
+    pub norad_cat_id: Option<u64>,
     pub tle0: String,
     pub tle1: String,
     pub tle2: String,

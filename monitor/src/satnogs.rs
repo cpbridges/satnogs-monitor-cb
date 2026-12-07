@@ -1,18 +1,24 @@
 use crate::event::Event;
-use chrono::Utc;
-use log::{debug, error, trace, warn};
+use chrono::{Duration, Utc};
+use log::{error, warn};
 use satnogs_db_client::Satellite;
-use satnogs_network_client::{Job, Observation, ObservationFilter};
+use satnogs_network_client::{Job, Observation, ObservationFilter, StationInfo};
 use std::sync::mpsc::{sync_channel, SendError, SyncSender};
 use std::thread;
 
 pub enum Data {
-    Jobs(u64, Vec<(Job, Observation)>),
+    Jobs(u64, Result<Vec<Job>, String>),
+    Health(u64, Result<StationInfo, String>),
+    Details(u64, Result<Vec<Observation>, String>),
+    Recent(u64, Result<Vec<Observation>, String>),
+    Active(Observation),
     Satellite(Satellite),
 }
 
 pub enum Command {
     GetJobs(u64),
+    GetHealth(u64),
+    GetActive(u64),
     GetSatellite(String),
 }
 
@@ -29,46 +35,30 @@ impl Connection {
 
             while let Ok(command) = command_rx.recv() {
                 match command {
-                    Command::GetJobs(id) => {
-                        if let Ok(observations) = client.observations(
-                            &ObservationFilter::new()
-                                .start(Utc::now())
-                                .ground_station(id),
-                        ) {
-                            client
-                                .jobs(id)
-                                .and_then(|jobs| {
-                                    let jobs = jobs
-                                        .into_iter()
-                                        .filter_map(|job| {
-                                            if let Some(obs) = observations
-                                                .iter()
-                                                .find(|observation| observation.id == job.id)
-                                            {
-                                                trace!("Got all infos for job {}", job.id);
-                                                Some((job, obs.clone()))
-                                            } else {
-                                                debug!("No observation for job {} found", job.id);
-                                                None
-                                            }
-                                        })
-                                        .collect::<Vec<_>>();
-                                    Ok(jobs)
-                                })
-                                .and_then(|jobs| {
-                                    data_tx
-                                        .send(Event::CommandResponse(Data::Jobs(id, jobs)))
-                                        .unwrap_or_else(|e| {
-                                            error!("Failed to send Data::Job response: {}", e)
-                                        });
-                                    Ok(())
-                                })
-                                .unwrap_or_else(|e| {
-                                    error!("Failed to map jobs to observations: {}", e)
-                                });
-                        } else {
-                            error!("Failed to get observations for station {}", id);
+                    Command::GetActive(id) => {
+                        match client.observation(id) {
+                            Ok(observation) => { let _ = data_tx.send(Event::CommandResponse(Data::Active(observation))); }
+                            Err(err) => error!("Active observation {}: {}", id, err),
                         }
+                    }
+                    Command::GetHealth(id) => {
+                        let result = client.station_info(id).map_err(|e| e.to_string());
+                        let _ = data_tx.send(Event::CommandResponse(Data::Health(id, result)));
+                    }
+                    Command::GetJobs(id) => {
+                        let result = client.jobs(id).map_err(|e| e.to_string());
+                        let has_jobs = result.as_ref().is_ok_and(|jobs| !jobs.is_empty());
+                        let _ = data_tx.send(Event::CommandResponse(Data::Jobs(id, result)));
+                        let now = Utc::now();
+                        if has_jobs {
+                            let filter = ObservationFilter::new().ground_station(id)
+                                .start(now - Duration::hours(2));
+                            let result = client.observations(&filter).map_err(|e| e.to_string());
+                            let _ = data_tx.send(Event::CommandResponse(Data::Details(id, result)));
+                        }
+                        let filter = ObservationFilter::new().ground_station(id).end(now);
+                        let result = client.observations_limit(&filter, 10).map_err(|e| e.to_string());
+                        let _ = data_tx.send(Event::CommandResponse(Data::Recent(id, result)));
                     }
                     Command::GetSatellite(id) => {
                         db_client

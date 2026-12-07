@@ -83,11 +83,18 @@ pub struct Observation {
     pub norad_cat_id: u64,
     pub payload: Option<String>,
     pub waterfall: Option<String>,
+    pub tle0: Option<String>,
+    pub tle1: Option<String>,
+    pub tle2: Option<String>,
+    pub observation_frequency: Option<u64>,
+    pub transmitter_mode: Option<String>,
+    #[serde(default)]
     pub demoddata: Vec<DemodData>,
     pub station_name: String,
     pub station_lat: f64,
     pub station_lng: f64,
     pub station_alt: f64,
+    #[serde(default)]
     pub status: String,
     pub rise_azimuth: f64,
     pub set_azimuth: f64,

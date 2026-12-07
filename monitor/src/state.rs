@@ -34,7 +34,7 @@ impl State {
         self.stations.get_mut(&self.active_station).unwrap()
     }
 
-    pub fn update_jobs(&mut self, id: u64, jobs: Vec<(snc::Job, snc::Observation)>) {
+    pub fn update_jobs(&mut self, id: u64, jobs: Vec<snc::Job>) {
         self.stations
             .entry(id)
             .and_modify(|station| station.update_jobs(jobs));
@@ -49,8 +49,11 @@ impl State {
 
     pub fn update_vessel_position(&mut self, ground_tracks: u8) {
         let station = self.get_active_station_mut();
-        if let Some(job) = station.jobs.iter_mut().next() {
-            job.update_position(ground_tracks);
+        let mut seen = std::collections::HashSet::new();
+        for job in &mut station.jobs {
+            if seen.insert(job.satellite_key()) {
+                job.update_position(ground_tracks);
+            }
         }
     }
 

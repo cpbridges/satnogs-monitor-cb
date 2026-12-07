@@ -64,61 +64,7 @@ impl Vessel {
     }
 
     pub fn update_footprint(&mut self) {
-        use std::f64::consts::PI;
-        let xkmper = 6.378_135E3;
-        let footprint = 12756.33 * (xkmper / (xkmper + self.sat.alt_km)).acos();
-        let beta = (0.5 * footprint) / xkmper;
-
-        self.footprint.clear();
-
-        for azi in 0..180 {
-            let azimuth = (azi as f64).to_radians();
-            let sat_lat = self.sat.lat_deg.to_radians();
-            let sat_lon = self.sat.lon_deg.to_radians();
-
-            let range_lat =
-                (sat_lat.sin() * beta.cos() + azimuth.cos() * beta.sin() * sat_lat.cos()).asin();
-
-            let num = beta.cos() - sat_lat.sin() * range_lat.sin();
-            let dem = sat_lat.cos() * range_lat.cos();
-
-            let mut range_lon = match (num, dem) {
-                (x, y) if (x / y).abs() > 1.0 => sat_lon,
-                (x, y) if y > 0.0 => sat_lon - (x / y).acos(),
-                (x, y) if y < 0.0 => sat_lon + (x / y).acos() + PI,
-                _ => 0.0,
-            };
-
-            while range_lon < -PI {
-                range_lon += 2.0 * PI;
-            }
-
-            while range_lon > PI {
-                range_lon -= 2.0 * PI;
-            }
-
-            let range_lon_deg = range_lon.to_degrees();
-
-            let mut diff = self.sat.lon_deg - range_lon_deg;
-            while diff < 0.0 {
-                diff += 360.0;
-            }
-            while diff > 360.0 {
-                diff -= 360.0;
-            }
-
-            let mut mirror_lon_deg = self.sat.lon_deg + diff.abs();
-            while mirror_lon_deg > 180.0 {
-                mirror_lon_deg -= 360.0;
-            }
-            while mirror_lon_deg < -180.0 {
-                mirror_lon_deg += 360.0;
-            }
-
-            self.footprint.push((range_lon_deg, range_lat.to_degrees()));
-            self.footprint
-                .push((mirror_lon_deg, range_lat.to_degrees()));
-        }
+        self.footprint = visibility_contour(self.sat.lat_deg, self.sat.lon_deg, self.sat.alt_km, 0.0);
     }
 
     pub fn update_ground_track(&mut self, orbits: u8) {
@@ -149,21 +95,84 @@ impl Vessel {
     }
 }
 
+const MAX_POLAR_TRACK_SAMPLES: u64 = 2048;
+
+fn polar_sample_times(aos: DateTime<Utc>, los: DateTime<Utc>) -> impl Iterator<Item = i64> {
+    let start = aos.timestamp();
+    let end = los.timestamp();
+    let duration = (end - start).max(0) as u64;
+    let step = duration.div_ceil(MAX_POLAR_TRACK_SAMPLES - 1).max(2);
+    let intervals = duration.div_ceil(step);
+
+    // Sample at two-second intervals when possible and include LOS exactly once.
+    (0..intervals)
+        .map(move |index| start + (index * step) as i64)
+        .chain((los >= aos).then_some(end))
+}
+
 pub fn calc_polar_track(
     predict: &mut Predict,
     aos: DateTime<Utc>,
     los: DateTime<Utc>,
 ) -> Vec<(f64, f64)> {
-    let mut polar_track = vec![];
-    let time_aos = hifitime::Epoch::from_unix_seconds(aos.timestamp() as f64);
-    let time_los = hifitime::Epoch::from_unix_seconds(los.timestamp() as f64);
+    polar_sample_times(aos, los)
+        .map(|timestamp| {
+            predict.update(Some(hifitime::Epoch::from_unix_seconds(timestamp as f64)));
+            (predict.sat.az_deg, predict.sat.el_deg)
+        })
+        .collect()
+}
 
-    let mut time = time_aos;
-    while time <= time_los {
-        predict.update(Some(time));
-        polar_track.push((predict.sat.az_deg, predict.sat.el_deg));
-        time = time + 2 * hifitime::Unit::Second;
+fn visibility_contour(lat: f64, lon: f64, altitude: f64, elevation: f64) -> Vec<(f64, f64)> {
+    if !altitude.is_finite() || altitude <= 0.0 {
+        return vec![];
+    }
+    let lat = lat.to_radians();
+    let elevation = elevation.to_radians();
+    let radius = (6378.137 / (6378.137 + altitude) * elevation.cos()).acos() - elevation;
+    (0..360).map(|bearing| {
+        let bearing = f64::from(bearing).to_radians();
+        let boundary_lat = (lat.sin() * radius.cos()
+            + lat.cos() * radius.sin() * bearing.cos()).clamp(-1.0, 1.0).asin();
+        let delta_lon = (bearing.sin() * radius.sin() * lat.cos())
+            .atan2(radius.cos() - lat.sin() * boundary_lat.sin());
+        ((lon + delta_lon.to_degrees() + 180.0).rem_euclid(360.0) - 180.0, boundary_lat.to_degrees())
+    }).collect()
+}
+
+#[cfg(test)]
+mod footprint_tests {
+    use super::{polar_sample_times, visibility_contour, MAX_POLAR_TRACK_SAMPLES};
+    use chrono::{DateTime, Utc};
+
+    #[test]
+    fn polar_track_bounds_samples_and_keeps_pass_endpoints() {
+        let start = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let end = DateTime::<Utc>::MAX_UTC;
+        let samples: Vec<_> = polar_sample_times(start, end).collect();
+        assert!(samples.len() <= MAX_POLAR_TRACK_SAMPLES as usize);
+        assert_eq!(samples.first(), Some(&start.timestamp()));
+        assert_eq!(samples.last(), Some(&end.timestamp()));
+        assert!(samples.windows(2).all(|pair| pair[0] < pair[1]));
+
+        let normal_end = start + chrono::Duration::seconds(5);
+        assert_eq!(
+            polar_sample_times(start, normal_end).collect::<Vec<_>>(),
+            [0, 2, 4, 5].map(|offset| start.timestamp() + offset)
+        );
+        assert_eq!(polar_sample_times(start, start).count(), 1);
+        assert_eq!(polar_sample_times(normal_end, start).count(), 0);
     }
 
-    polar_track
+    #[test]
+    fn footprints_wrap_at_dateline_and_grow_with_altitude() {
+        let low = visibility_contour(0.0, 179.0, 400.0, 0.0);
+        let high = visibility_contour(0.0, 179.0, 800.0, 0.0);
+        assert_eq!(low.len(), 360);
+        assert!(low.iter().any(|point| point.0 < -150.0));
+        assert!(low.iter().all(|point| (-180.0..180.0).contains(&point.0)));
+        assert!(high[0].1 > low[0].1);
+        assert!(visibility_contour(89.0, 0.0, 500.0, 10.0)
+            .iter().all(|point| point.0.is_finite() && point.1.is_finite()));
+    }
 }

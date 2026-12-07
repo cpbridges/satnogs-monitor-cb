@@ -1,13 +1,22 @@
-FROM rust:latest
+FROM rust:1.93-bookworm AS build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends cmake libglib2.0-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
 
+WORKDIR /src/satnogs-monitor
+COPY Cargo.toml Cargo.lock ./
+COPY monitor/ monitor/
+COPY satnogs-db-client/ satnogs-db-client/
+COPY satnogs-network-client/ satnogs-network-client/
 
-RUN apt update
-RUN DEBIAN_FRONTEND=noninteractive apt install -y vim mc git cmake build-essential libglib2.0-dev
+ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
+RUN cargo test --locked --workspace --release \
+    && cargo build --locked --release --package satnogs-monitor
 
-RUN     rustup install stable
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
 
-COPY    . /satnogs-monitor/
-WORKDIR /satnogs-monitor/monitor
-RUN     cargo build --release
-
-CMD     cargo run --release -- -s ${STATION_ID}
+COPY --from=build /src/satnogs-monitor/target/release/satnogs-monitor /usr/local/bin/satnogs-monitor
+ENTRYPOINT ["/usr/local/bin/satnogs-monitor"]

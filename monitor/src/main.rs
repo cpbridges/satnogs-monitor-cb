@@ -4,6 +4,9 @@ use std::thread;
 use systemstat::{Platform, System};
 
 mod event;
+mod diagnostics;
+mod rf;
+
 mod job;
 mod logger;
 mod rotctld_client;
@@ -89,8 +92,12 @@ struct Cli {
     db_max: Option<f32>,
 
     /// Enables the spectrum plot
-    #[arg(long = "spectrum")]
+    #[arg(long = "spectrum", conflicts_with = "waterfall")]
     spectrum: bool,
+
+    /// Start with the spectrum hidden, including when a station data path is set
+    #[arg(long = "no-spectrum", conflicts_with = "spectrum")]
+    no_spectrum: bool,
 
     /// Enables the waterfall plot
     #[arg(long = "waterfall")]
@@ -309,8 +316,9 @@ fn settings() -> Result<Settings> {
         );
     }
 
-    settings.ui.spectrum_plot |= cli.spectrum;
-    settings.ui.waterfall |= cli.waterfall;
+    settings.ui.waterfall = !cli.spectrum && (settings.ui.waterfall || cli.waterfall);
+    settings.ui.spectrum_plot = !cli.no_spectrum && !settings.ui.waterfall
+        && (settings.ui.spectrum_plot || cli.spectrum || settings.data_path.is_some());
 
     if let Some(mut waterfall_zoom) = cli.waterfall_zoom {
         if waterfall_zoom < 1.0 {

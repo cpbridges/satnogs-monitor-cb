@@ -29,12 +29,16 @@ impl Client {
     }
 
     pub fn observations(&mut self, filter: &ObservationFilter) -> Result<Vec<Observation>, Error> {
+        self.observations_limit(filter, usize::MAX)
+    }
+
+    pub fn observations_limit(&mut self, filter: &ObservationFilter, limit: usize) -> Result<Vec<Observation>, Error> {
         let filter: Vec<_> = filter.into();
         let mut observations = vec![];
 
         let mut pages_remaining = true;
         let mut filter_cursor = "".to_owned();
-        while pages_remaining {
+        while pages_remaining && observations.len() < limit {
             pages_remaining = false;
             let mut filter = filter.clone();
             filter.push(("cursor", &filter_cursor));
@@ -64,6 +68,7 @@ impl Client {
                 Err(e) => return Err(e),
             }
         }
+        observations.truncate(limit);
         Ok(observations)
     }
 

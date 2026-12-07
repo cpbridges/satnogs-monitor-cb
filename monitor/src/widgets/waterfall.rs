@@ -106,7 +106,7 @@ where
         let y = area.bottom() - 1;
 
         if self.legend.is_some() && y > area.top() {
-            layout.legend_area = Some(Rect::new(x, area.top(), x + 7, y - area.top() + 1));
+            layout.legend_area = Some(Rect::new(x, area.top(), 7, y - area.top() + 1));
             x += 7;
         }
 
@@ -179,7 +179,11 @@ where
         }
 
         let area = layout.data_area;
-        let bin_size = self.data[0].1.len() / (area.width as usize);
+        if area.width == 0 {
+            return;
+        }
+        let width = usize::from(area.width);
+        let bin_size = (self.data[0].1.len() / width).max(1);
 
         const PIX: &str = "▀";
 
@@ -241,7 +245,8 @@ where
 
                 // we do not interpolate between pixels so we just zoom slightly in and display
                 // the area.width pixel in the center of the waterfall
-                let start = (styles.len() - area.width as usize) / 2;
+                let start = styles.len().saturating_sub(width) / 2;
+                let padding = width.saturating_sub(styles.len()) / 2;
                 for (column, style) in styles
                     .iter()
                     .skip(start)
@@ -249,7 +254,7 @@ where
                     .enumerate()
                 {
                     buf.set_string(
-                        area.left() + column as u16,
+                        area.left() + (column + padding) as u16,
                         area.top() + row as u16,
                         PIX,
                         *style,

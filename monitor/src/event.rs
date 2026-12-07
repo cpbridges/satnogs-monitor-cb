@@ -10,7 +10,7 @@ pub enum Event {
     RotatorPosition(f64, f64),
     SystemInfo(Vec<u64>, SysInfo),
     Tick,
-    WaterfallCreated(u64, Vec<f32>),
+    WaterfallCreated(u64, Vec<f32>, f64),
     WaterfallData(i64, Vec<f32>),
     WaterfallClosed(u64),
 }

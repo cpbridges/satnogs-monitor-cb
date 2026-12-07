@@ -1,4 +1,5 @@
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
+use std::collections::HashMap;
 use satnogs_network_client as snc;
 use std::fmt;
 
@@ -8,6 +9,11 @@ use crate::sysinfo::SysInfo;
 pub struct Station {
     pub info: snc::StationInfo,
     pub jobs: Vec<Job>,
+    pub station_error: Option<String>,
+    pub queue_error: Option<String>,
+    pub queue_updated: Option<DateTime<Utc>>,
+    pub details_error: Option<String>,
+    pub recent: Result<Vec<snc::Observation>, String>,
     pub sys_info: SysInfo,
 }
 
@@ -16,6 +22,11 @@ impl Station {
         Station {
             info,
             jobs: vec![],
+            station_error: None,
+            queue_error: None,
+            queue_updated: None,
+            details_error: None,
+            recent: Ok(vec![]),
             sys_info: Default::default(),
         }
     }
@@ -33,13 +44,29 @@ impl Station {
             .retain(|job| job.end() - Utc::now() > Duration::zero());
     }
 
-    pub fn update_jobs(&mut self, jobs: Vec<(snc::Job, snc::Observation)>) {
-        for job in jobs {
-            if self.jobs.iter().find(|j| j.id() == job.0.id).is_none() {
-                self.jobs.push(Job::new(job, self.location()));
+    pub fn update_jobs(&mut self, jobs: Vec<snc::Job>) {
+        let location = self.location();
+        let mut old: HashMap<_, _> = self.jobs.drain(..).map(|job| (job.id(), job)).collect();
+        self.jobs = jobs.into_iter().map(|job| match old.remove(&job.id) {
+            Some(existing) if existing.job == job => existing,
+            _ => Job::new(job, location),
+        }).collect();
+        self.remove_finished_jobs();
+        self.jobs.sort_unstable_by_key(|job| (job.start(), job.id()));
+        self.queue_updated = Some(Utc::now());
+        self.queue_error = None;
+    }
+
+    pub fn update_details(&mut self, observations: Vec<snc::Observation>) {
+        let mut observations: HashMap<_, _> = observations.into_iter()
+            .map(|observation| (observation.id, observation)).collect();
+        for job in &mut self.jobs {
+            if let Some(observation) = observations.remove(&job.id()) {
+                job.vessel.id = observation.norad_cat_id;
+                job.observation = Some(observation);
             }
         }
-        self.jobs.sort_unstable_by_key(|job| job.start());
+        self.details_error = None;
     }
 
     pub fn location(&self) -> gpredict::Location {

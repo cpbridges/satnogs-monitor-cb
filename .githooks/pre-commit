@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+python3 .githooks/check-staged-files.py
+
+if command -v gitleaks >/dev/null 2>&1; then
+    scanner=gitleaks
+else
+    scanner="$(git rev-parse --git-path gitleaks)"
+    if [ ! -x "$scanner" ]; then
+        printf '%s\n' 'Commit blocked: install Gitleaks or place it at the Git-local gitleaks path.' >&2
+        exit 1
+    fi
+fi
+
+exec "$scanner" git --staged --redact=100 --no-banner .

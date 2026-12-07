@@ -5,7 +5,6 @@ use anyhow::bail;
 use byteorder::{BigEndian, LittleEndian, ReadBytesExt};
 use chrono::{DateTime, FixedOffset};
 use crossbeam_channel::{unbounded, Receiver};
-use itertools_num::linspace;
 use lazy_static::lazy_static;
 use notify::{recommended_watcher, Event as RawEvent, RecursiveMode, Watcher};
 use regex::Regex;
@@ -16,6 +15,7 @@ use std::sync::mpsc::SyncSender;
 use std::thread;
 
 const HEADER_SIZE: u64 = 32 + 20;
+const MAX_FFT_BINS: u32 = 16_384;
 
 lazy_static! {
     static ref RE: Regex = Regex::new(r".*/.*receiving_waterfall_(\d+)_.*\.dat.*").unwrap();
@@ -49,7 +49,15 @@ impl WaterfallHeader {
         let sample_rate = reader.read_u32::<BigEndian>()?;
         let nfft_per_row = reader.read_u32::<BigEndian>()?;
         let center_freq = reader.read_f32::<BigEndian>()?;
-        let endianess = reader.read_u32::<BigEndian>()?;
+        let endianess = reader.read_u32::<LittleEndian>()?;
+        if !(2..=MAX_FFT_BINS).contains(&fft_size)
+            || sample_rate == 0
+            || !center_freq.is_finite()
+            || center_freq < 0.0
+            || endianess > 1
+        {
+            bail!("Invalid waterfall header");
+        }
 
         Ok(WaterfallHeader {
             center_freq,
@@ -73,7 +81,8 @@ fn parse_timestamp(buf: &[u8]) -> Result<DateTime<FixedOffset>> {
 
 struct WaterfallFile {
     fft_size: u64,
-    _observation: u64,
+    observation: u64,
+    little_endian: bool,
     reader: BufReader<File>,
 }
 
@@ -111,7 +120,9 @@ impl WaterfallWatcher {
                     let path = &paths[0];
                     // we are only interested in waterfall files
                     if let Some(obs_id) = RE.captures(path.to_str().unwrap_or("")) {
-                        let observation: u64 = obs_id[1].parse().unwrap();
+                        let Ok(observation) = obs_id[1].parse::<u64>() else {
+                            continue;
+                        };
 
                         match kind {
                             // a new waterfall was created
@@ -139,7 +150,7 @@ impl WaterfallWatcher {
                             // the waterfall is closed by the satnogs client
                             // all data has been written and was read here so we can discard the
                             // file notify the ui
-                            notify::EventKind::Access(notify::event::AccessKind::Close(_)) => {
+                            notify::EventKind::Access(notify::event::AccessKind::Close(notify::event::AccessMode::Write)) => {
                                 if let Err(err) = self.on_waterfall_closed(observation) {
                                     log::error!("Failed to send waterfall closing event: {}", err);
                                 }
@@ -176,7 +187,7 @@ impl WaterfallWatcher {
                 // if it takes longer than 5 seconds we stop and handle the next
                 // event, this also means we're skipping this waterfall
                 let now = std::time::SystemTime::now();
-                while file.metadata().unwrap().len() < HEADER_SIZE {
+                while file.metadata()?.len() < HEADER_SIZE {
                     match now.elapsed() {
                         Ok(elapsed) if elapsed.as_secs() <= 5 => {
                             thread::sleep(std::time::Duration::from_millis(10))
@@ -186,25 +197,24 @@ impl WaterfallWatcher {
                 }
 
                 let mut reader = BufReader::new(file);
-                let header = WaterfallHeader::from_reader(&mut reader).unwrap();
+                let header = WaterfallHeader::from_reader(&mut reader)?;
 
-                let frequencies: Vec<_> = linspace::<f32>(
-                    -0.5 * header.sample_rate as f32,
-                    0.5 * header.sample_rate as f32,
-                    header.fft_size as usize,
-                )
-                .collect();
+                let bin_width = header.sample_rate as f32 / header.fft_size as f32;
+                let frequencies: Vec<_> = (0..header.fft_size)
+                    .map(|i| (i as f32 - (header.fft_size / 2) as f32) * bin_width)
+                    .collect();
 
                 if let Err(err) = self
                     .event_tx
-                    .send(Event::WaterfallCreated(observation, frequencies))
+                    .send(Event::WaterfallCreated(observation, frequencies, f64::from(header.center_freq)))
                 {
                     log::error!("Failed to send waterfall creation event: {}", err);
                 }
 
                 self.file = Some(WaterfallFile {
                     fft_size: header.fft_size as u64,
-                    _observation: observation,
+                    observation,
+                    little_endian: header.endianess == 1,
                     reader,
                 });
 
@@ -224,17 +234,21 @@ impl WaterfallWatcher {
     fn on_waterfall_data_changed(&mut self) -> Result<()> {
         while self.is_data_available() {
             if let Some(file) = self.file.as_mut() {
-                let seconds = file
-                    .reader
-                    .read_i64::<LittleEndian>()?;
+                let seconds = if file.little_endian {
+                    file.reader.read_i64::<LittleEndian>()?
+                } else {
+                    file.reader.read_i64::<BigEndian>()?
+                };
                 let mut power = vec![];
                 power.reserve(file.fft_size as usize);
 
                 for _ in 0..file.fft_size {
-                    power.push(
-                        file.reader
-                            .read_f32::<LittleEndian>()?,
-                    );
+                    let db = if file.little_endian {
+                        file.reader.read_f32::<LittleEndian>()?
+                    } else {
+                        file.reader.read_f32::<BigEndian>()?
+                    };
+                    power.push(if db.is_finite() { db } else { -100.0 });
                 }
 
                 self.event_tx
@@ -246,6 +260,10 @@ impl WaterfallWatcher {
     }
 
     fn on_waterfall_closed(&mut self, observation: u64) -> Result<()> {
+        if self.file.as_ref().map(|file| file.observation) != Some(observation) {
+            return Ok(());
+        }
+        self.on_waterfall_data_changed()?;
         log::info!("Closed waterfall file for observation {}", observation);
         self.file = None;
         self.event_tx
@@ -255,10 +273,10 @@ impl WaterfallWatcher {
 
     fn is_data_available(&mut self) -> bool {
         if let Some(file) = self.file.as_mut() {
-            let size = file.reader.get_ref().metadata().unwrap().len();
-            let position = file.reader.seek(SeekFrom::Current(0)).unwrap();
+            let Ok(metadata) = file.reader.get_ref().metadata() else { return false; };
+            let Ok(position) = file.reader.seek(SeekFrom::Current(0)) else { return false; };
 
-            size - position >= file.fft_size * 4 + 8
+            metadata.len().saturating_sub(position) >= file.fft_size * 4 + 8
         } else {
             false
         }
@@ -268,6 +286,19 @@ impl WaterfallWatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use byteorder::WriteBytesExt;
+
+    #[test]
+    fn rejects_unreasonable_fft_size_before_allocating() {
+        let mut header = [0_u8; 32].to_vec();
+        header[..20].copy_from_slice(b"2026-12-07T13:00:00Z");
+        header.write_u32::<BigEndian>(MAX_FFT_BINS + 1).unwrap();
+        header.write_u32::<BigEndian>(48_000).unwrap();
+        header.write_u32::<BigEndian>(1).unwrap();
+        header.write_f32::<BigEndian>(145_935_000.0).unwrap();
+        header.write_u32::<LittleEndian>(1).unwrap();
+        assert!(WaterfallHeader::from_reader(&mut header.as_slice()).is_err());
+    }
 
     #[test]
     fn can_parse_datetime_string() {

@@ -4,17 +4,16 @@ use gpredict::{Location, Sat};
 use satnogs_network_client as snc;
 
 pub struct Job {
-    job: snc::Job,
-    pub observation: snc::Observation,
+    pub(crate) job: snc::Job,
+    pub observation: Option<snc::Observation>,
     pub vessel: Vessel,
 }
 
 impl Job {
-    pub fn new(job: (snc::Job, snc::Observation), qth: Location) -> Self {
-        let (job, observation) = job;
+    pub fn new(job: snc::Job, qth: Location) -> Self {
         Job {
             vessel: Vessel::new(
-                observation.norad_cat_id,
+                job.norad_cat_id.unwrap_or_default(),
                 &job.tle0,
                 &job.tle1,
                 &job.tle2,
@@ -23,7 +22,7 @@ impl Job {
                 job.end,
             ),
             job,
-            observation,
+            observation: None,
         }
     }
 
@@ -33,6 +32,11 @@ impl Job {
 
     pub fn frequency_mhz(&self) -> f64 {
         self.job.frequency as f64 / 1_000_000.0
+    }
+
+    pub fn satellite_key(&self) -> (u64, String) {
+        let id = self.vessel.id;
+        (id, if id == 0 { self.vessel_name().to_owned() } else { String::new() })
     }
 
     pub fn vessel_name(&self) -> &str {
